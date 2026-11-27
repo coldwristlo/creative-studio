@@ -1,0 +1,172 @@
+import { useChat } from "@ai-sdk/react";
+import { DefaultChatTransport, type UIMessage } from "ai";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Eye, Trash2, Zap, Brain } from "lucide-react";
+import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from "@/components/ai-elements/conversation";
+import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
+import { PromptInput, PromptInputFooter, PromptInputSubmit, PromptInputTextarea, PromptInputTools } from "@/components/ai-elements/prompt-input";
+import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+import { Shimmer } from "@/components/ai-elements/shimmer";
+import { extractHtml } from "@/lib/studio";
+import { Logo } from "./Logo";
+import { cn } from "@/lib/utils";
+
+type Mode = "chat" | "website" | "slides";
+
+export function StudioChat({
+  mode,
+  title,
+  intro,
+  suggestions,
+  placeholder,
+  onMessages,
+  activeVersionId,
+  onSelectVersion,
+  className,
+}: {
+  mode: Mode;
+  title: string;
+  intro: string;
+  suggestions: string[];
+  placeholder: string;
+  onMessages?: (m: UIMessage[]) => void;
+  activeVersionId?: string | null;
+  onSelectVersion?: (id: string) => void;
+  className?: string;
+}) {
+  const storageKey = `vibedeck:${mode}`;
+  const [depth, setDepth] = useState<"quick" | "deep">("quick");
+  const depthRef = useRef(depth);
+  depthRef.current = depth;
+  const [input, setInput] = useState("");
+  const loaded = useRef(false);
+
+  const transport = useMemo(
+    () => new DefaultChatTransport({ api: "/api/chat", body: () => ({ mode, depth: depthRef.current }) }),
+    [mode],
+  );
+  const { messages, sendMessage, status, stop, setMessages, error } = useChat({ id: mode, transport });
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw) setMessages(JSON.parse(raw) as UIMessage[]);
+    } catch { /* ignore corrupt storage */ }
+    loaded.current = true;
+  }, [storageKey, setMessages]);
+
+  useEffect(() => {
+    onMessages?.(messages);
+    if (!loaded.current || status === "streaming" || status === "submitted") return;
+    try { localStorage.setItem(storageKey, JSON.stringify(messages)); } catch { /* storage full */ }
+  }, [messages, status, storageKey, onMessages]);
+
+  const busy = status === "submitted" || status === "streaming";
+  const send = (text: string) => {
+    const t = text.trim();
+    if (!t || busy) return;
+    void sendMessage({ text: t });
+    setInput("");
+  };
+
+  return (
+    <div className={cn("flex min-h-0 flex-col", className)}>
+      <Conversation className="min-h-0 flex-1">
+        <ConversationContent className="mx-auto w-full max-w-3xl gap-6 px-4 py-6">
+          {messages.length === 0 ? (
+            <ConversationEmptyState className="gap-5 py-10">
+              <Logo className="size-14" />
+              <div className="space-y-2">
+                <h2 className="font-display text-2xl font-semibold">{title}</h2>
+                <p className="mx-auto max-w-md text-sm text-muted-foreground">{intro}</p>
+              </div>
+              <div className="grid w-full max-w-xl gap-2 sm:grid-cols-2">
+                {suggestions.map((s) => (
+                  <button key={s} type="button" onClick={() => send(s)}
+                    className="rounded-xl border bg-card px-4 py-3 text-left text-sm text-card-foreground transition-colors hover:border-primary/60 hover:bg-secondary">
+                    {s}
+                  </button>
+                ))}
+              </div>
+            </ConversationEmptyState>
+          ) : (
+            messages.map((m, i) => {
+              const isLast = i === messages.length - 1;
+              return (
+                <Message key={m.id} from={m.role}>
+                  <MessageContent className={m.role === "user" ? "bg-primary! text-primary-foreground!" : ""}>
+                    {m.parts.map((p, j) => {
+                      if (p.type === "reasoning" && p.text.trim()) {
+                        return (
+                          <Reasoning key={j} isStreaming={isLast && status === "streaming" && j === m.parts.length - 1} defaultOpen={false}>
+                            <ReasoningTrigger />
+                            <ReasoningContent>{p.text}</ReasoningContent>
+                          </Reasoning>
+                        );
+                      }
+                      if (p.type !== "text") return null;
+                      if (m.role === "user") return <p key={j} className="whitespace-pre-wrap">{p.text}</p>;
+                      const ex = mode === "chat" ? { prose: p.text, html: null, writing: false } : extractHtml(p.text);
+                      return (
+                        <div key={j} className="space-y-3">
+                          {ex.prose && <MessageResponse>{ex.prose}</MessageResponse>}
+                          {ex.writing && (
+                            <div className="rounded-lg border border-dashed px-3 py-2 text-sm"><Shimmer>Writing the code…</Shimmer></div>
+                          )}
+                          {ex.html && onSelectVersion && (
+                            <button type="button" onClick={() => onSelectVersion(m.id)}
+                              className={cn("inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
+                                activeVersionId === m.id ? "border-primary bg-primary/15 text-foreground" : "hover:bg-secondary")}>
+                              <Eye className="size-3.5" /> {activeVersionId === m.id ? "Showing this version" : "View this version"}
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </MessageContent>
+                </Message>
+              );
+            })
+          )}
+          {status === "submitted" && (
+            <div className="text-sm"><Shimmer>Thinking…</Shimmer></div>
+          )}
+          {error && (
+            <div role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+              {error.message || "Something went wrong. Please try again."}
+            </div>
+          )}
+        </ConversationContent>
+        <ConversationScrollButton />
+      </Conversation>
+
+      <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+        <PromptInput onSubmit={(msg) => send(msg.text)}>
+          <PromptInputTextarea autoFocus value={input} onChange={(e) => setInput(e.currentTarget.value)} placeholder={placeholder} />
+          <PromptInputFooter>
+            <PromptInputTools>
+              {mode === "chat" && (
+                <div className="flex rounded-lg border p-0.5 text-xs" role="group" aria-label="Answer depth">
+                  {(["quick", "deep"] as const).map((d) => (
+                    <button key={d} type="button" onClick={() => setDepth(d)} aria-pressed={depth === d}
+                      className={cn("inline-flex items-center gap-1 rounded-md px-2.5 py-1 capitalize transition-colors",
+                        depth === d ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground")}>
+                      {d === "quick" ? <Zap className="size-3" /> : <Brain className="size-3" />} {d === "quick" ? "Quick" : "Think hard"}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {messages.length > 0 && !busy && (
+                <button type="button" onClick={() => { setMessages([]); localStorage.removeItem(storageKey); }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
+                  <Trash2 className="size-3" /> Clear
+                </button>
+              )}
+            </PromptInputTools>
+            <PromptInputSubmit status={status} onStop={stop} disabled={!busy && !input.trim()} />
+          </PromptInputFooter>
+        </PromptInput>
+      </div>
+    </div>
+  );
+}
