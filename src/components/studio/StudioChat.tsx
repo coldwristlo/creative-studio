@@ -39,27 +39,35 @@ export function StudioChat({
   const depthRef = useRef(depth);
   depthRef.current = depth;
   const [input, setInput] = useState("");
-  const loaded = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
+
+  // The tab's stored conversation is read before the chat is created, so a
+  // reload puts the history back on screen instead of starting blank.
+  const initial = useMemo<UIMessage[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = localStorage.getItem(storageKey);
+      return raw ? (JSON.parse(raw) as UIMessage[]) : [];
+    } catch {
+      return [];
+    }
+  }, [storageKey]);
 
   const transport = useMemo(
     () => new DefaultChatTransport({ api: "/api/chat", body: () => ({ mode, depth: depthRef.current }) }),
     [mode],
   );
-  const { messages, sendMessage, status, stop, setMessages, error } = useChat({ id: mode, transport });
+  const { messages, sendMessage, status, stop, setMessages, error } = useChat({ id: mode, transport, messages: initial });
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) setMessages(JSON.parse(raw) as UIMessage[]);
-    } catch { /* ignore corrupt storage */ }
-    loaded.current = true;
-  }, [storageKey, setMessages]);
+    setHydrated(true);
+  }, []);
 
   useEffect(() => {
     onMessages?.(messages);
-    if (!loaded.current || status === "streaming" || status === "submitted") return;
+    if (!hydrated || status === "streaming" || status === "submitted") return;
     try { localStorage.setItem(storageKey, JSON.stringify(messages)); } catch { /* storage full */ }
-  }, [messages, status, storageKey, onMessages]);
+  }, [messages, hydrated, status, storageKey, onMessages]);
 
   const busy = status === "submitted" || status === "streaming";
   const send = (text: string) => {
@@ -72,8 +80,8 @@ export function StudioChat({
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>
       <Conversation className="min-h-0 flex-1">
-        <ConversationContent className="mx-auto w-full max-w-3xl gap-6 px-4 py-6">
-          {messages.length === 0 ? (
+        <ConversationContent className="mx-auto min-h-full w-full max-w-3xl gap-6 px-4 py-6">
+          {!hydrated || messages.length === 0 ? (
             <ConversationEmptyState className="gap-5 py-10">
               <Logo className="size-14" />
               <div className="space-y-2">
@@ -94,7 +102,7 @@ export function StudioChat({
               const isLast = i === messages.length - 1;
               return (
                 <Message key={m.id} from={m.role}>
-                  <MessageContent className={m.role === "user" ? "bg-primary! text-primary-foreground!" : ""}>
+                  <MessageContent className={m.role === "user" ? "bg-primary! text-primary-foreground!" : "rounded-2xl border border-border/70 bg-card px-4 py-3"}>
                     {m.parts.map((p, j) => {
                       if (p.type === "reasoning" && p.text.trim()) {
                         return (
@@ -156,7 +164,7 @@ export function StudioChat({
                   ))}
                 </div>
               )}
-              {messages.length > 0 && !busy && (
+              {hydrated && messages.length > 0 && !busy && (
                 <button type="button" onClick={() => { setMessages([]); localStorage.removeItem(storageKey); }}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
                   <Trash2 className="size-3" /> Clear

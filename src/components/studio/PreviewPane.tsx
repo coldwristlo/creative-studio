@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Download, ExternalLink, Maximize2, Monitor, Smartphone, RotateCw } from "lucide-react";
+import { Download, ExternalLink, Maximize2, Monitor, MonitorPlay, Presentation, Smartphone, RotateCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { BuildVersion } from "@/lib/studio";
 
@@ -57,9 +57,14 @@ export function PreviewPane({ version, kind, building }: { version: BuildVersion
               className="size-full" />
           </div>
         ) : (
-          <div className="max-w-sm text-center text-sm text-muted-foreground">
-            {building ? "Building your first version — it'll appear here as soon as the code is done." :
-              kind === "slides" ? "Describe your talk on the left and your deck will show up here." : "Describe what you want on the left and it'll show up here, running live."}
+          <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+            <span className="inline-flex size-11 items-center justify-center rounded-xl border bg-secondary text-accent-2">
+              {kind === "slides" ? <Presentation className="size-5" /> : <MonitorPlay className="size-5" />}
+            </span>
+            <p className="text-sm leading-relaxed text-foreground/80">
+              {building ? "Building your first version — it'll appear here as soon as the code is done." :
+                kind === "slides" ? "Describe your talk on the left and your deck will show up here." : "Describe what you want on the left and it'll show up here, running live."}
+            </p>
           </div>
         )}
       </div>
