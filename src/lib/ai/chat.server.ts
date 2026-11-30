@@ -1,3 +1,4 @@
+import { describeImages } from "./vision.server";
 import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from "ai";
 
 // All three tabs run through the user's own API server (their choice, OpenRouter models included).
@@ -9,7 +10,18 @@ function jsonError(status: number, error: string) {
   return new Response(JSON.stringify({ error }), { status, headers: { "Content-Type": "application/json" } });
 }
 
-const textOf = (m: UIMessage) => m.parts.map((p) => (p.type === "text" ? p.text : "")).join("");
+const textOf = (m: UIMessage) =>
+  m.parts.map((p) => (p.type === "text" ? p.text : p.type === "file" && p.mediaType.startsWith("image/") ? "\n[image attached]" : "")).join("");
+const imagesOf = (m: UIMessage) =>
+  m.parts.flatMap((p) => (p.type === "file" && p.mediaType.startsWith("image/") ? [p.url] : [])).slice(0, 4);
+const BUILD_LABEL = { website: "website or game", slides: "slideshow" } as const;
+/** Greetings and tiny messages with no topic should get a reply, not a random build. */
+export function isSmallTalk(text: string): boolean {
+  const t = text.toLowerCase().replace(/[^a-z\s']/g, " ").trim();
+  if (!t) return true;
+  const words = t.split(/\s+/);
+  return words.length <= 4 && /^(hi|hey|hello|yo+|sup|hiya|thanks|thank you|ok|okay|cool|good (morning|evening|night)|what's up|whats up|how are you)\b/.test(t);
+}
 
 export async function handleChat(request: Request): Promise<Response> {
   let body: { messages?: unknown; mode?: unknown };
@@ -18,15 +30,27 @@ export async function handleChat(request: Request): Promise<Response> {
   if (!Array.isArray(body.messages) || body.messages.length === 0) return jsonError(400, "No messages sent.");
   const messages = body.messages as UIMessage[];
   const last = messages[messages.length - 1];
-  const prompt = last ? textOf(last).trim() : "";
-  if (!prompt) return jsonError(400, "No messages sent.");
+  const userText = last ? last.parts.map((p) => (p.type === "text" ? p.text : "")).join("").trim() : "";
+  const images = last ? imagesOf(last) : [];
+  if (!userText && images.length === 0) return jsonError(400, "No messages sent.");
+  let imageNote = "";
+  if (images.length) {
+    try { imageNote = await describeImages(images, userText); }
+    catch (e) { return jsonError(502, e instanceof Error ? e.message : "Couldn't read the image."); }
+  }
+  const withImages = imageNote ? `${userText}\n\n[Attached images, described]\n${imageNote}` : userText;
+  const chatty = mode !== "chat" && !images.length && isSmallTalk(userText);
+  const outputType = chatty ? "auto" : OUTPUT_TYPE[mode];
+  const prompt = (mode === "chat" ? withImages
+    : chatty ? `Someone just said "${userText}" to you. Reply in one or two friendly sentences, then ask what topic they want you to cover. Plain text only.`
+    : `Build a ${BUILD_LABEL[mode]} strictly about the user's request below. Every slide, heading and sentence must be about that topic only; never add generic filler about web design, slideshows or responsive layouts. If earlier messages set the topic, keep it.\n\nUser request: ${withImages}`).slice(0, 8000);
   const history = messages.slice(0, -1).slice(-12).map((m) => ({ role: m.role, content: textOf(m) }))
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
 
   const upstream = await fetch(`${API_BASE.replace(/\/$/, "")}/api/agent/stream`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ prompt, outputType: OUTPUT_TYPE[mode], history, humanMode: mode === "chat" }),
+    body: JSON.stringify({ prompt, outputType, history, humanMode: mode === "chat" || chatty }),
     signal: request.signal,
   }).catch(() => null);
   if (!upstream || !upstream.ok || !upstream.body) return jsonError(502, "Your AI server didn't respond. Please try again.");
@@ -36,7 +60,7 @@ export async function handleChat(request: Request): Promise<Response> {
     originalMessages: messages,
     execute: async ({ writer }) => {
       const dec = new TextDecoder();
-      let buf = "", head = "", decided = mode === "chat", wrapped = false, textOpen = false, statusOpen = false;
+      let buf = "", head = "", decided = mode === "chat" || chatty, wrapped = false, textOpen = false, statusOpen = false;
       const text = (t: string) => {
         if (!textOpen) { writer.write({ type: "text-start", id: "t" }); textOpen = true; }
         if (t) writer.write({ type: "text-delta", id: "t", delta: t });

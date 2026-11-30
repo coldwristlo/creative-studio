@@ -1,10 +1,10 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Eye, Trash2, Zap, Brain } from "lucide-react";
+import { Eye, Trash2, Zap, Brain, ImagePlus, X } from "lucide-react";
 import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
-import { PromptInput, PromptInputFooter, PromptInputSubmit, PromptInputTextarea, PromptInputTools } from "@/components/ai-elements/prompt-input";
+import { PromptInput, PromptInputButton, PromptInputFooter, usePromptInputAttachments, type PromptInputMessage, PromptInputSubmit, PromptInputTextarea, PromptInputTools } from "@/components/ai-elements/prompt-input";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { extractHtml } from "@/lib/studio";
@@ -70,10 +70,10 @@ export function StudioChat({
   }, [messages, hydrated, status, storageKey, onMessages]);
 
   const busy = status === "submitted" || status === "streaming";
-  const send = (text: string) => {
+  const send = (text: string, files?: PromptInputMessage["files"]) => {
     const t = text.trim();
-    if (!t || busy) return;
-    void sendMessage({ text: t });
+    if ((!t && !files?.length) || busy) return;
+    void sendMessage(files?.length ? { text: t, files } : { text: t });
     setInput("");
   };
 
@@ -112,6 +112,9 @@ export function StudioChat({
                           </Reasoning>
                         );
                       }
+                      if (p.type === "file" && p.mediaType.startsWith("image/")) {
+                        return <img key={j} src={p.url} alt={p.filename ?? "Attached image"} className="max-h-48 rounded-lg" />;
+                      }
                       if (p.type !== "text") return null;
                       if (m.role === "user") return <p key={j} className="whitespace-pre-wrap">{p.text}</p>;
                       const ex = mode === "chat" ? { prose: p.text, html: null, writing: false } : extractHtml(p.text);
@@ -149,10 +152,12 @@ export function StudioChat({
       </Conversation>
 
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        <PromptInput onSubmit={(msg) => send(msg.text)}>
+        <PromptInput accept="image/*" multiple maxFiles={4} maxFileSize={5_000_000} onSubmit={(msg) => send(msg.text, msg.files)}>
+          <AttachedImages />
           <PromptInputTextarea autoFocus value={input} onChange={(e) => setInput(e.currentTarget.value)} placeholder={placeholder} />
           <PromptInputFooter>
             <PromptInputTools>
+              <AddImageButton />
               {mode === "chat" && (
                 <div className="flex rounded-lg border p-0.5 text-xs" role="group" aria-label="Answer depth">
                   {(["quick", "deep"] as const).map((d) => (
@@ -171,10 +176,37 @@ export function StudioChat({
                 </button>
               )}
             </PromptInputTools>
-            <PromptInputSubmit status={status} onStop={stop} disabled={!busy && !input.trim()} />
+            <PromptInputSubmit status={status} onStop={stop} disabled={false} />
           </PromptInputFooter>
         </PromptInput>
       </div>
+    </div>
+  );
+}
+
+function AddImageButton() {
+  const a = usePromptInputAttachments();
+  return (
+    <PromptInputButton type="button" aria-label="Add image" onClick={() => a.openFileDialog()}>
+      <ImagePlus className="size-4" />
+    </PromptInputButton>
+  );
+}
+
+function AttachedImages() {
+  const a = usePromptInputAttachments();
+  if (!a.files.length) return null;
+  return (
+    <div className="flex w-full flex-wrap gap-2 px-3 pt-3">
+      {a.files.map((f) => (
+        <div key={f.id} className="relative">
+          <img src={f.url} alt={f.filename ?? "Attached image"} className="size-16 rounded-lg border object-cover" />
+          <button type="button" aria-label="Remove image" onClick={() => a.remove(f.id)}
+            className="absolute -right-1.5 -top-1.5 rounded-full border bg-background p-0.5">
+            <X className="size-3" />
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
