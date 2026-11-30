@@ -28,3 +28,5 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+- AI for all tabs is proxied server-side from /api/chat to the user's own API server (/api/agent/stream, STUDIO_API_URL overrides the default); why: user chose their server over Lovable AI.
