@@ -30,3 +30,5 @@ use the editor.
 <!-- LOVABLE:END -->
 
 - AI for all tabs is proxied server-side from /api/chat to the user's own API server (/api/agent/stream, STUDIO_API_URL overrides the default); why: user chose their server over Lovable AI.
+- Builder edits send the latest built HTML inside the prompt and strip old HTML from history; why: the user's server truncates history entries to 4000 chars, which broke updates.
+- Greetings in builder tabs are answered locally without calling the server; why: the server built random sites from 'hi'.

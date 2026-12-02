@@ -5,7 +5,7 @@ export async function describeImages(urls: string[], question: string): Promise<
   const stream = await streamResponse({
     model: "openai/gpt-6-astra",
     instructions:
-      "Describe each image in detail so another AI that cannot see it can use it: all visible text (transcribe exactly), layout, colors, objects, people, charts and data. Number the images. No preamble.",
+      "Describe each image in detail so another AI that cannot see it can use it: all visible text (transcribe exactly), layout, colors, objects, people, charts and data. Number the images. Include every question, problem, equation or task shown, word for word, so it can be solved. No preamble.",
     input: [{
       role: "user",
       content: [
