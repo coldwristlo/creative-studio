@@ -10,3 +10,10 @@ describe("builder updates", () => {
   it("drops old HTML from history", () => expect(stripHtml("Here.\n```html\n<html></html>\n```")).not.toContain("<html"));
   it("sends the current document with an edit", () => expect(updatePrompt("website", "make it blue", "<html><body>Bakery</body></html>")).toContain("Bakery"));
 });
+
+import { cutOffNote } from "@/lib/ai/chat.server";
+describe("cutOffNote", () => {
+  it("flags unfinished HTML", () => expect(cutOffNote("```html\n<!doctype html><html><body>", "website")).toContain("stopped"));
+  it("ignores finished HTML", () => expect(cutOffNote("<html></html>", "website")).toBe(""));
+  it("ignores chat", () => expect(cutOffNote("<html>", "chat")).toBe(""));
+});

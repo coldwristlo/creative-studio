@@ -48,6 +48,13 @@ export function updatePrompt(mode: "website" | "slides", request: string, html: 
   return `Update the existing ${BUILD_LABEL[mode]} below with the user's change. Keep its topic, content, design and everything not mentioned; return the full updated HTML document.\n\nUser change: ${request}\n\nCurrent document:\n${doc}`;
 }
 
+/** A builder reply whose HTML never closed was cut off; close the fence and say so. */
+export function cutOffNote(all: string, mode: StudioMode): string {
+  if (mode === "chat" || !/<html|<!doctype/i.test(all) || /<\/html>/i.test(all)) return "";
+  const fence = (all.match(/```/g)?.length ?? 0) % 2 === 1 ? "\n```" : "";
+  return `${fence}\n\n⚠️ The AI stopped before finishing this ${mode === "slides" ? "deck" : "page"} — it was too big for one reply. Say "continue" or ask for a smaller version.`;
+}
+
 function localReply(messages: UIMessage[], mode: "website" | "slides"): Response {
   const text = mode === "slides"
     ? "Hey! What should the slideshow be about, and who's it for?"
@@ -105,10 +112,25 @@ export async function handleChat(request: Request): Promise<Response> {
     execute: async ({ writer }) => {
       const dec = new TextDecoder();
       let buf = "", head = "", decided = mode === "chat", wrapped = false, textOpen = false, statusOpen = false;
+      let all = "", lastActivity = Date.now();
+      const started = Date.now();
       const text = (t: string) => {
         if (!textOpen) { writer.write({ type: "text-start", id: "t" }); textOpen = true; }
-        if (t) writer.write({ type: "text-delta", id: "t", delta: t });
+        if (t) { all += t; writer.write({ type: "text-delta", id: "t", delta: t }); }
       };
+      // Big builds can stay silent for minutes upstream; keep the browser connection alive
+      // and show progress so it isn't dropped as idle.
+      const keepAlive = setInterval(() => {
+        try {
+          writer.write({ type: "data-ping", data: { t: Date.now() }, transient: true });
+          if (!textOpen && Date.now() - lastActivity > 9000) {
+            if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
+            writer.write({ type: "reasoning-delta", id: "r", delta: `Still working… ${Math.round((Date.now() - started) / 1000)}s\n` });
+            lastActivity = Date.now();
+          }
+        } catch { /* stream closed */ }
+      }, 10000);
+      try {
       // Builder replies may arrive as bare HTML; fence it so the preview can find it.
       const token = (t: string) => {
         if (decided) return text(t);
@@ -121,6 +143,7 @@ export async function handleChat(request: Request): Promise<Response> {
       for (;;) {
         const { value, done } = await reader.read();
         if (done) break;
+        lastActivity = Date.now();
         buf += dec.decode(value, { stream: true });
         let i;
         while ((i = buf.indexOf("\n\n")) >= 0) {
@@ -143,6 +166,9 @@ export async function handleChat(request: Request): Promise<Response> {
       if (statusOpen) writer.write({ type: "reasoning-end", id: "r" });
       if (!decided) text(head);
       if (wrapped) text("\n```");
+      const cut = cutOffNote(all, mode);
+      if (cut) text(cut);
+      } finally { clearInterval(keepAlive); }
       if (textOpen) writer.write({ type: "text-end", id: "t" });
     },
     onError: (e) => (e instanceof Error ? e.message : "Something went wrong. Please try again."),
