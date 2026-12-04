@@ -1,5 +1,5 @@
 import { describeImages } from "./vision.server";
-import { extractHtml } from "@/lib/studio";
+import { extractHtml, friendlyError } from "@/lib/studio";
 import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from "ai";
 
 // All three tabs run through the user's own API server (their choice, OpenRouter models included).
@@ -15,6 +15,13 @@ const textOf = (m: UIMessage) =>
   m.parts.map((p) => (p.type === "text" ? p.text : p.type === "file" && p.mediaType.startsWith("image/") ? "\n[image attached]" : "")).join("");
 const imagesOf = (m: UIMessage) =>
   m.parts.flatMap((p) => (p.type === "file" && p.mediaType.startsWith("image/") ? [p.url] : [])).slice(0, 4);
+// Must not exceed the API server's PROMPT_MAX_CHARS (60,000 after the server update; the old
+// server cut at 8,000, in which case big pages are shortened there as before).
+const PROMPT_LIMIT = 60_000;
+/** The browser gets a heartbeat this often so the connection never looks idle during a long build. */
+const KEEPALIVE_MS = 8_000;
+/** The API server pings every 10s; silence for this long means it is gone. */
+const UPSTREAM_STALL_MS = 90_000;
 const BUILD_LABEL = { website: "website or game", slides: "slideshow" } as const;
 /** Greetings and tiny messages with no topic should get a reply, not a random build. */
 export function isSmallTalk(text: string): boolean {
@@ -43,16 +50,9 @@ function latestHtml(messages: UIMessage[]): string | null {
 /** Edits send the current document so the model changes it instead of starting over. */
 export function updatePrompt(mode: "website" | "slides", request: string, html: string): string {
   const compact = html.replace(/<!--[\s\S]*?-->/g, "").replace(/\n\s*/g, "\n").replace(/[ \t]{2,}/g, " ");
-  const budget = Math.max(0, 7000 - request.length);
+  const budget = Math.max(0, PROMPT_LIMIT - 2_000 - request.length);
   const doc = compact.length > budget ? compact.slice(0, budget) + "\n<!-- (rest of the current document omitted; keep its existing sections and style) -->" : compact;
   return `Update the existing ${BUILD_LABEL[mode]} below with the user's change. Keep its topic, content, design and everything not mentioned; return the full updated HTML document.\n\nUser change: ${request}\n\nCurrent document:\n${doc}`;
-}
-
-/** A builder reply whose HTML never closed was cut off; close the fence and say so. */
-export function cutOffNote(all: string, mode: StudioMode): string {
-  if (mode === "chat" || !/<html|<!doctype/i.test(all) || /<\/html>/i.test(all)) return "";
-  const fence = (all.match(/```/g)?.length ?? 0) % 2 === 1 ? "\n```" : "";
-  return `${fence}\n\n⚠️ The AI stopped before finishing this ${mode === "slides" ? "deck" : "page"} — it was too big for one reply. Say "continue" or ask for a smaller version.`;
 }
 
 function localReply(messages: UIMessage[], mode: "website" | "slides"): Response {
@@ -94,7 +94,7 @@ export async function handleChat(request: Request): Promise<Response> {
   const outputType = OUTPUT_TYPE[mode];
   const prompt = (mode === "chat" ? withImages
     : current ? updatePrompt(mode, withImages, current)
-    : `Build a ${BUILD_LABEL[mode]} strictly about the user's request below. Every slide, heading and sentence must be about that topic only; never add generic filler about web design, slideshows or responsive layouts. If earlier messages set the topic, keep it.\n\nUser request: ${withImages}`).slice(0, 8000);
+    : `Build a ${BUILD_LABEL[mode]} strictly about the user's request below. Every slide, heading and sentence must be about that topic only; never add generic filler about web design, slideshows or responsive layouts. If earlier messages set the topic, keep it.\n\nUser request: ${withImages}`).slice(0, PROMPT_LIMIT);
   const history = messages.slice(0, -1).slice(-12).map((m) => ({ role: m.role, content: stripHtml(textOf(m)) }))
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
 
@@ -112,25 +112,10 @@ export async function handleChat(request: Request): Promise<Response> {
     execute: async ({ writer }) => {
       const dec = new TextDecoder();
       let buf = "", head = "", decided = mode === "chat", wrapped = false, textOpen = false, statusOpen = false;
-      let all = "", lastActivity = Date.now();
-      const started = Date.now();
       const text = (t: string) => {
         if (!textOpen) { writer.write({ type: "text-start", id: "t" }); textOpen = true; }
-        if (t) { all += t; writer.write({ type: "text-delta", id: "t", delta: t }); }
+        if (t) writer.write({ type: "text-delta", id: "t", delta: t });
       };
-      // Big builds can stay silent for minutes upstream; keep the browser connection alive
-      // and show progress so it isn't dropped as idle.
-      const keepAlive = setInterval(() => {
-        try {
-          writer.write({ type: "data-ping", data: { t: Date.now() }, transient: true });
-          if (!textOpen && Date.now() - lastActivity > 9000) {
-            if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
-            writer.write({ type: "reasoning-delta", id: "r", delta: `Still working… ${Math.round((Date.now() - started) / 1000)}s\n` });
-            lastActivity = Date.now();
-          }
-        } catch { /* stream closed */ }
-      }, 10000);
-      try {
       // Builder replies may arrive as bare HTML; fence it so the preview can find it.
       const token = (t: string) => {
         if (decided) return text(t);
@@ -140,38 +125,60 @@ export async function handleChat(request: Request): Promise<Response> {
         decided = true;
         if (/^(<!doctype|<html)/i.test(s)) { wrapped = true; text("```html\n" + s); } else text(head);
       };
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        lastActivity = Date.now();
-        buf += dec.decode(value, { stream: true });
-        let i;
-        while ((i = buf.indexOf("\n\n")) >= 0) {
-          const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-          const line = chunk.split("\n").find((l) => l.startsWith("data:"));
-          if (!line) continue;
-          let ev: { type?: string; message?: string; content?: string };
-          try { ev = JSON.parse(line.slice(5)); } catch { continue; }
-          if (ev.type === "status" && ev.message && !textOpen) {
-            if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
-            writer.write({ type: "reasoning-delta", id: "r", delta: ev.message + "\n" });
-          } else if (ev.type === "token" && ev.content) {
-            if (statusOpen) { writer.write({ type: "reasoning-end", id: "r" }); statusOpen = false; }
-            token(ev.content);
-          } else if (ev.type === "error") {
-            throw new Error(ev.message || "Something went wrong. Please try again.");
+      let lastUpstream = Date.now(), sawDone = false, stalled = false, nextMilestone = 4000;
+      // Writing something to the browser every few seconds is what keeps the connection from
+      // being dropped as idle while the AI server is busy building. Transient parts are never
+      // saved to the chat history.
+      const keepalive = setInterval(() => {
+        try { writer.write({ type: "data-keepalive", data: { t: Date.now() }, transient: true }); } catch { /* stream already closed */ }
+        if (Date.now() - lastUpstream > UPSTREAM_STALL_MS) { stalled = true; reader.cancel().catch(() => {}); }
+      }, KEEPALIVE_MS);
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          lastUpstream = Date.now();
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n\n")) >= 0) {
+            const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+            const line = chunk.split("\n").find((l) => l.startsWith("data:"));
+            if (!line) continue;
+            let ev: { type?: string; message?: string; content?: string; chars?: number };
+            try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+            if (ev.type === "status" && ev.message && !textOpen) {
+              if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
+              writer.write({ type: "reasoning-delta", id: "r", delta: ev.message + "\n" });
+            } else if (ev.type === "progress" && typeof ev.chars === "number" && !textOpen) {
+              // Show build progress, but only every few thousand characters so the log stays short.
+              if (ev.chars >= nextMilestone) {
+                nextMilestone = ev.chars + 4000;
+                if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
+                writer.write({ type: "reasoning-delta", id: "r", delta: `Still building… about ${Math.round(ev.chars / 1000)}k characters written\n` });
+              }
+            } else if (ev.type === "token" && ev.content) {
+              if (statusOpen) { writer.write({ type: "reasoning-end", id: "r" }); statusOpen = false; }
+              token(ev.content);
+            } else if (ev.type === "done") {
+              sawDone = true;
+            } else if (ev.type === "error") {
+              throw new Error(ev.message || "Something went wrong. Please try again.");
+            }
           }
         }
+      } finally {
+        clearInterval(keepalive);
       }
+      if (stalled) throw new Error("Your AI server stopped responding. Please try again.");
+      // The server always ends with a "done" event. Without one the answer was cut off, so say so
+      // instead of showing half a page as if it were finished.
+      if (!sawDone) throw new Error("Your AI server stopped before it finished. Please try again.");
       if (statusOpen) writer.write({ type: "reasoning-end", id: "r" });
       if (!decided) text(head);
       if (wrapped) text("\n```");
-      const cut = cutOffNote(all, mode);
-      if (cut) text(cut);
-      } finally { clearInterval(keepAlive); }
       if (textOpen) writer.write({ type: "text-end", id: "t" });
     },
-    onError: (e) => (e instanceof Error ? e.message : "Something went wrong. Please try again."),
+    onError: (e) => friendlyError(e instanceof Error ? e.message : ""),
   });
   return createUIMessageStreamResponse({ stream });
 }
