@@ -36,3 +36,12 @@ export function buildVersions(messages: UIMessage[]): BuildVersion[] {
   }
   return out;
 }
+
+/** Turns low-level connection errors into something a person can act on. */
+export function friendlyError(message: string | undefined | null): string {
+  const m = (message ?? "").trim();
+  if (/network connection lost|network error|failed to fetch|load failed|terminated|econnreset|socket hang up|stream.*(closed|ended)/i.test(m)) {
+    return "The connection dropped while this was being built. Big requests can take a few minutes. Try again, or build the core version first and add features with follow-up updates.";
+  }
+  return m || "Something went wrong. Please try again.";
+}
