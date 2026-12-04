@@ -22,6 +22,11 @@ const PROMPT_LIMIT = 60_000;
 const KEEPALIVE_MS = 8_000;
 /** The API server pings every 10s; silence for this long means it is gone. */
 const UPSTREAM_STALL_MS = 90_000;
+/**
+ * The AI server stops a request before the hosting limit (about 5 minutes) and hands the half-built
+ * page back; this app then sends a follow-up request to carry on. This is how many parts one build may use.
+ */
+const MAX_BUILD_PARTS = 8;
 const BUILD_LABEL = { website: "website or game", slides: "slideshow" } as const;
 /** Greetings and tiny messages with no topic should get a reply, not a random build. */
 export function isSmallTalk(text: string): boolean {
@@ -98,14 +103,19 @@ export async function handleChat(request: Request): Promise<Response> {
   const history = messages.slice(0, -1).slice(-12).map((m) => ({ role: m.role, content: stripHtml(textOf(m)) }))
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
 
-  const upstream = await fetch(`${API_BASE.replace(/\/$/, "")}/api/agent/stream`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-    body: JSON.stringify({ prompt, outputType, history, humanMode: mode === "chat" }),
-    signal: request.signal,
-  }).catch(() => null);
+  const openUpstream = (resume?: { partial: string; plan: string }) =>
+    fetch(`${API_BASE.replace(/\/$/, "")}/api/agent/stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+      body: JSON.stringify({
+        prompt, outputType, history, humanMode: mode === "chat",
+        ...(resume ? { resumeFrom: resume.partial, plan: resume.plan } : {}),
+      }),
+      signal: request.signal,
+    }).catch(() => null);
+  const upstream = await openUpstream();
   if (!upstream || !upstream.ok || !upstream.body) return jsonError(502, "Your AI server didn't respond. Please try again.");
-  const reader = upstream.body.getReader();
+  let reader = upstream.body.getReader();
 
   const stream = createUIMessageStream({
     originalMessages: messages,
@@ -126,6 +136,11 @@ export async function handleChat(request: Request): Promise<Response> {
         if (/^(<!doctype|<html)/i.test(s)) { wrapped = true; text("```html\n" + s); } else text(head);
       };
       let lastUpstream = Date.now(), sawDone = false, stalled = false, nextMilestone = 4000;
+      const note = (line: string) => {
+        if (textOpen) return;
+        if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
+        writer.write({ type: "reasoning-delta", id: "r", delta: line + "\n" });
+      };
       // Writing something to the browser every few seconds is what keeps the connection from
       // being dropped as idle while the AI server is busy building. Transient parts are never
       // saved to the chat history.
@@ -134,42 +149,57 @@ export async function handleChat(request: Request): Promise<Response> {
         if (Date.now() - lastUpstream > UPSTREAM_STALL_MS) { stalled = true; reader.cancel().catch(() => {}); }
       }, KEEPALIVE_MS);
       try {
+        let part = 1;
         for (;;) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          lastUpstream = Date.now();
-          buf += dec.decode(value, { stream: true });
-          let i;
-          while ((i = buf.indexOf("\n\n")) >= 0) {
-            const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
-            const line = chunk.split("\n").find((l) => l.startsWith("data:"));
-            if (!line) continue;
-            let ev: { type?: string; message?: string; content?: string; chars?: number };
-            try { ev = JSON.parse(line.slice(5)); } catch { continue; }
-            if (ev.type === "status" && ev.message && !textOpen) {
-              if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
-              writer.write({ type: "reasoning-delta", id: "r", delta: ev.message + "\n" });
-            } else if (ev.type === "progress" && typeof ev.chars === "number" && !textOpen) {
-              // Show build progress, but only every few thousand characters so the log stays short.
-              if (ev.chars >= nextMilestone) {
-                nextMilestone = ev.chars + 4000;
-                if (!statusOpen) { writer.write({ type: "reasoning-start", id: "r" }); statusOpen = true; }
-                writer.write({ type: "reasoning-delta", id: "r", delta: `Still building… about ${Math.round(ev.chars / 1000)}k characters written\n` });
+          let handOff: { partial: string; plan: string } | null = null;
+          sawDone = false;
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            lastUpstream = Date.now();
+            buf += dec.decode(value, { stream: true });
+            let i;
+            while ((i = buf.indexOf("\n\n")) >= 0) {
+              const chunk = buf.slice(0, i); buf = buf.slice(i + 2);
+              const line = chunk.split("\n").find((l) => l.startsWith("data:"));
+              if (!line) continue;
+              let ev: { type?: string; message?: string; content?: string; chars?: number; plan?: string };
+              try { ev = JSON.parse(line.slice(5)); } catch { continue; }
+              if (ev.type === "status" && ev.message && !textOpen) {
+                note(ev.message);
+              } else if (ev.type === "progress" && typeof ev.chars === "number" && !textOpen) {
+                // Show build progress, but only every few thousand characters so the log stays short.
+                if (ev.chars >= nextMilestone) {
+                  nextMilestone = ev.chars + 4000;
+                  note(`Still building… about ${Math.round(ev.chars / 1000)}k characters written`);
+                }
+              } else if (ev.type === "partial" && typeof ev.content === "string") {
+                // The server ran out of time for this request and handed the half-built page back.
+                handOff = { partial: ev.content, plan: typeof ev.plan === "string" ? ev.plan : "" };
+              } else if (ev.type === "token" && ev.content) {
+                if (statusOpen) { writer.write({ type: "reasoning-end", id: "r" }); statusOpen = false; }
+                token(ev.content);
+              } else if (ev.type === "done") {
+                sawDone = true;
+              } else if (ev.type === "error") {
+                throw new Error(ev.message || "Something went wrong. Please try again.");
               }
-            } else if (ev.type === "token" && ev.content) {
-              if (statusOpen) { writer.write({ type: "reasoning-end", id: "r" }); statusOpen = false; }
-              token(ev.content);
-            } else if (ev.type === "done") {
-              sawDone = true;
-            } else if (ev.type === "error") {
-              throw new Error(ev.message || "Something went wrong. Please try again.");
             }
           }
+          if (stalled) throw new Error("Your AI server stopped responding. Please try again.");
+          if (!handOff) break;
+          part += 1;
+          if (part > MAX_BUILD_PARTS) throw new Error("This build is too big to finish, even in several parts. Try building the core version first, then add features with follow-up updates.");
+          note(`Big build — carrying on in part ${part}…`);
+          const next = await openUpstream(handOff);
+          if (!next || !next.ok || !next.body) throw new Error("Your AI server didn't respond while carrying on the build. Please try again.");
+          reader = next.body.getReader();
+          buf = "";
+          lastUpstream = Date.now();
         }
       } finally {
         clearInterval(keepalive);
       }
-      if (stalled) throw new Error("Your AI server stopped responding. Please try again.");
       // The server always ends with a "done" event. Without one the answer was cut off, so say so
       // instead of showing half a page as if it were finished.
       if (!sawDone) throw new Error("Your AI server stopped before it finished. Please try again.");
