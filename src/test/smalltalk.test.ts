@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { isSmallTalk, stripHtml, updatePrompt } from "@/lib/ai/chat.server";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { handleChat, isSmallTalk, stripHtml, updatePrompt } from "@/lib/ai/chat.server";
+
+vi.mock("@/lib/ai/vision.server", () => ({ describeImages: vi.fn() }));
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe("builder small talk", () => {
   it("treats a greeting as chat, not a build", () => expect(isSmallTalk("hi")).toBe(true));
@@ -11,9 +15,36 @@ describe("builder updates", () => {
   it("sends the current document with an edit", () => expect(updatePrompt("website", "make it blue", "<html><body>Bakery</body></html>")).toContain("Bakery"));
 });
 
-import { cutOffNote } from "@/lib/ai/chat.server";
-describe("cutOffNote", () => {
-  it("flags unfinished HTML", () => expect(cutOffNote("```html\n<!doctype html><html><body>", "website")).toContain("stopped"));
-  it("ignores finished HTML", () => expect(cutOffNote("<html></html>", "website")).toBe(""));
-  it("ignores chat", () => expect(cutOffNote("<html>", "chat")).toBe(""));
+describe("builder stream completion", () => {
+  async function runBuild(done: boolean) {
+    const events = [
+      { type: "token", content: "<!doctype html><html><body>Bakery</body></html>" },
+      ...(done ? [{ type: "done" }] : []),
+    ];
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(
+      events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join(""),
+      { headers: { "Content-Type": "text/event-stream" } },
+    )));
+    const response = await handleChat(new Request("http://localhost/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "website",
+        messages: [{ id: "user-1", role: "user", parts: [{ type: "text", text: "Build a bakery website" }] }],
+      }),
+    }));
+    return response.text();
+  }
+
+  it("reports a stream that ends without the server's completion event", async () => {
+    const output = await runBuild(false);
+    expect(output).toContain('"type":"error"');
+    expect(output).toContain("Your AI server stopped before it finished.");
+  });
+
+  it("finishes a stream when the server confirms completion", async () => {
+    const output = await runBuild(true);
+    expect(output).toContain('"type":"text-end"');
+    expect(output).not.toContain('"type":"error"');
+  });
 });
