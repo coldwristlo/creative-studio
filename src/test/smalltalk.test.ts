@@ -48,3 +48,13 @@ describe("builder stream completion", () => {
     expect(output).not.toContain('"type":"error"');
   });
 });
+
+describe("builder questions", () => {
+  it("answers a question instead of building", async () => {
+    const { isTalk } = await import("@/lib/ai/chat.server");
+    expect(isTalk("what font did you use?")).toBe(true);
+    expect(isTalk("how does the menu work")).toBe(true);
+    expect(isTalk("make the background blue")).toBe(false);
+    expect(isTalk("can you add a contact form?")).toBe(false);
+  });
+});

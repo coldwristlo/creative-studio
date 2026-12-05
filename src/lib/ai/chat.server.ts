@@ -36,6 +36,18 @@ export function isSmallTalk(text: string): boolean {
   return words.length <= 4 && /^(hi|hey|hello|yo+|sup|hiya|thanks|thank you|ok|okay|cool|good (morning|evening|night)|what's up|whats up|how are you)\b/.test(t);
 }
 
+const EDIT_VERB = /\b(make|build|create|add|change|update|edit|remove|delete|replace|fix|turn|put|set|move|redesign|rewrite|generate|design|insert|swap|resize|use|give it|include|continue)\b/;
+/** In a builder tab, a question or chat that asks for no change should get an answer, not a new build. */
+export function isTalk(text: string): boolean {
+  const t = text.toLowerCase().trim();
+  if (!t) return false;
+  const question = t.endsWith("?") || /^(what|why|how|who|when|where|which|is|are|does|do|did|can you explain|could you explain|explain|tell me|should|would|will|was|were)\b/.test(t);
+  const polite = /^(can|could|would|will) you (please )?(make|build|create|add|change|update|edit|remove|fix|turn|put|set|move|redesign|rewrite|generate|design|insert|swap|use|include)\b/.test(t);
+  if (polite) return false;
+  if (question) return !/^(make|build|create|add|change|update|edit|remove|fix|turn|put|set|move)\b/.test(t);
+  return !EDIT_VERB.test(t) && t.split(/\s+/).length <= 12 && /^(thanks|thank you|nice|cool|awesome|great|wow|lol|ok|okay|i (like|love|think|feel)|that's|thats|this is|it's|its)\b/.test(t);
+}
+
 /** Builder history keeps the talk but drops old HTML, which the server would cut mid-document. */
 export function stripHtml(text: string): string {
   const ex = extractHtml(text);
@@ -95,9 +107,12 @@ export async function handleChat(request: Request): Promise<Response> {
     : userText;
   const chatty = mode !== "chat" && !images.length && isSmallTalk(userText);
   if (mode !== "chat" && chatty) return localReply(messages, mode);
+  const talk = mode !== "chat" && isTalk(userText);
+  const asChat = mode === "chat" || talk;
   const current = mode === "chat" ? null : latestHtml(messages);
-  const outputType = OUTPUT_TYPE[mode];
+  const outputType = talk ? "auto" : OUTPUT_TYPE[mode];
   const prompt = (mode === "chat" ? withImages
+    : talk ? `Reply conversationally in plain text. Do not write any HTML or produce a new page; just answer the user's message.${current ? `\n\nFor context, this is the page made earlier in this conversation:\n${current.slice(0, 6_000)}` : ""}\n\nUser message: ${withImages}`
     : current ? updatePrompt(mode, withImages, current)
     : `Build a ${BUILD_LABEL[mode]} strictly about the user's request below. Every slide, heading and sentence must be about that topic only; never add generic filler about web design, slideshows or responsive layouts. If earlier messages set the topic, keep it.\n\nUser request: ${withImages}`).slice(0, PROMPT_LIMIT);
   const history = messages.slice(0, -1).slice(-12).map((m) => ({ role: m.role, content: stripHtml(textOf(m)) }))
@@ -108,7 +123,7 @@ export async function handleChat(request: Request): Promise<Response> {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
       body: JSON.stringify({
-        prompt, outputType, history, humanMode: mode === "chat",
+        prompt, outputType, history, humanMode: asChat,
         ...(resume ? { resumeFrom: resume.partial, plan: resume.plan } : {}),
       }),
       signal: request.signal,
@@ -121,7 +136,7 @@ export async function handleChat(request: Request): Promise<Response> {
     originalMessages: messages,
     execute: async ({ writer }) => {
       const dec = new TextDecoder();
-      let buf = "", head = "", decided = mode === "chat", wrapped = false, textOpen = false, statusOpen = false;
+      let buf = "", head = "", decided = asChat, wrapped = false, textOpen = false, statusOpen = false;
       const text = (t: string) => {
         if (!textOpen) { writer.write({ type: "text-start", id: "t" }); textOpen = true; }
         if (t) writer.write({ type: "text-delta", id: "t", delta: t });
