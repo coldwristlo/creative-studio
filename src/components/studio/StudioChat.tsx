@@ -5,7 +5,7 @@ import { Eye, Trash2, Zap, Brain, ImagePlus, X } from "lucide-react";
 import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
 import { PromptInput, PromptInputButton, PromptInputFooter, usePromptInputAttachments, type PromptInputMessage, PromptInputSubmit, PromptInputTextarea, PromptInputTools } from "@/components/ai-elements/prompt-input";
-import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai-elements/reasoning";
+import { WorkLog, CodeStep, partialCode } from "./WorkLog";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { extractHtml } from "@/lib/studio";
 import { Logo } from "./Logo";
@@ -106,10 +106,7 @@ export function StudioChat({
                     {m.parts.map((p, j) => {
                       if (p.type === "reasoning" && p.text.trim()) {
                         return (
-                          <Reasoning key={j} isStreaming={isLast && status === "streaming" && j === m.parts.length - 1} defaultOpen={false}>
-                            <ReasoningTrigger />
-                            <ReasoningContent>{p.text}</ReasoningContent>
-                          </Reasoning>
+                          <WorkLog key={j} text={p.text} streaming={isLast && status === "streaming" && j === m.parts.length - 1} />
                         );
                       }
                       if (p.type === "file" && p.mediaType.startsWith("image/")) {
@@ -121,9 +118,7 @@ export function StudioChat({
                       return (
                         <div key={j} className="space-y-3">
                           {ex.prose && <MessageResponse>{ex.prose}</MessageResponse>}
-                          {ex.writing && (
-                            <div className="rounded-lg border border-dashed px-3 py-2 text-sm"><Shimmer>Writing the code…</Shimmer></div>
-                          )}
+                          {(ex.writing || ex.html) && <CodeStep code={ex.html ?? partialCode(p.text)} writing={ex.writing} />}
                           {ex.html && onSelectVersion && (
                             <button type="button" onClick={() => onSelectVersion(m.id)}
                               className={cn("inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors",
