@@ -1,4 +1,5 @@
 import { describeImages } from "./vision.server";
+import { withWorkflow } from "./workflow";
 import { extractHtml, friendlyError } from "@/lib/studio";
 import { createUIMessageStream, createUIMessageStreamResponse, type UIMessage } from "ai";
 
@@ -67,7 +68,7 @@ function latestHtml(messages: UIMessage[]): string | null {
 /** Edits send the current document so the model changes it instead of starting over. */
 export function updatePrompt(mode: "website" | "slides", request: string, html: string): string {
   const compact = html.replace(/<!--[\s\S]*?-->/g, "").replace(/\n\s*/g, "\n").replace(/[ \t]{2,}/g, " ");
-  const budget = Math.max(0, PROMPT_LIMIT - 2_000 - request.length);
+  const budget = Math.max(0, PROMPT_LIMIT - 6_000 - request.length);
   const doc = compact.length > budget ? compact.slice(0, budget) + "\n<!-- (rest of the current document omitted; keep its existing sections and style) -->" : compact;
   return `Update the existing ${BUILD_LABEL[mode]} below with the user's change. Keep its topic, content, design and everything not mentioned; return the full updated HTML document.\n\nUser change: ${request}\n\nCurrent document:\n${doc}`;
 }
@@ -111,12 +112,13 @@ export async function handleChat(request: Request): Promise<Response> {
   const asChat = mode === "chat" || talk;
   const current = mode === "chat" ? null : latestHtml(messages);
   const outputType = talk ? "auto" : OUTPUT_TYPE[mode];
-  const prompt = (mode === "chat" ? withImages
+  const basePrompt = (mode === "chat" ? withImages
     : talk ? `Reply conversationally in plain text. Do not write any HTML or produce a new page; just answer the user's message.${current ? `\n\nFor context, this is the page made earlier in this conversation:\n${current.slice(0, 6_000)}` : ""}\n\nUser message: ${withImages}`
     : current ? updatePrompt(mode, withImages, current)
     : `Build a ${BUILD_LABEL[mode]} strictly about the user's request below. Every slide, heading and sentence must be about that topic only; never add generic filler about web design, slideshows or responsive layouts. If earlier messages set the topic, keep it.\n\nUser request: ${withImages}`).slice(0, PROMPT_LIMIT);
   const history = messages.slice(0, -1).slice(-12).map((m) => ({ role: m.role, content: stripHtml(textOf(m)) }))
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
+  const prompt = withWorkflow(mode, !asChat, basePrompt).slice(0, PROMPT_LIMIT);
 
   const openUpstream = (resume?: { partial: string; plan: string }) =>
     fetch(`${API_BASE.replace(/\/$/, "")}/api/agent/stream`, {
