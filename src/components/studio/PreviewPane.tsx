@@ -1,9 +1,31 @@
-import { useRef, useState } from "react";
-import { Download, ExternalLink, Maximize2, Monitor, MonitorPlay, Presentation, Smartphone, RotateCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, ExternalLink, Maximize2, Monitor, MonitorPlay, Presentation, Smartphone, RotateCw, Bug, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
-import type { BuildVersion } from "@/lib/studio";
+import { withErrorProbe, type BuildVersion } from "@/lib/studio";
 
-export function PreviewPane({ version, kind, building }: { version: BuildVersion | null; kind: "website" | "slides"; building: boolean }) {
+export function PreviewPane({ version, kind, building, onErrors, onFix }: {
+  version: BuildVersion | null; kind: "website" | "slides"; building: boolean;
+  onErrors?: (messageId: string, errors: string[]) => void; onFix?: (errors: string[]) => void;
+}) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [errors, setErrors] = useState<string[]>([]);
+  const id = version?.messageId;
+  useEffect(() => {
+    setErrors([]);
+    if (!id) return;
+    const seen: string[] = [];
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow) return;
+      const m = (e.data as { vibedeckError?: unknown } | null)?.vibedeckError;
+      if (typeof m !== "string" || seen.includes(m) || seen.length >= 10) return;
+      seen.push(m);
+      setErrors([...seen]);
+    };
+    window.addEventListener("message", onMsg);
+    // Errors from the first few seconds of running count as this version's bug report.
+    const t = setTimeout(() => onErrors?.(id, [...seen]), 4000);
+    return () => { window.removeEventListener("message", onMsg); clearTimeout(t); };
+  }, [id, onErrors]);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [reloadKey, setReloadKey] = useState(0);
   const frameWrap = useRef<HTMLDivElement>(null);
@@ -46,13 +68,28 @@ export function PreviewPane({ version, kind, building }: { version: BuildVersion
           <button className={btn} disabled={!version} onClick={download} aria-label="Download HTML"><Download className="size-4" /></button>
         </div>
       </div>
+      {version && errors.length > 0 && (
+        <div role="alert" className="flex items-start gap-3 border-b border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+          <Bug className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium">Bug checker found {errors.length} error{errors.length === 1 ? "" : "s"} in this version</p>
+            <p className="truncate text-xs text-muted-foreground">{errors[0]}</p>
+          </div>
+          {onFix && (
+            <button type="button" disabled={building} onClick={() => onFix(errors)}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-40">
+              <Wrench className="size-3.5" /> Fix bugs
+            </button>
+          )}
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-4">
         {version ? (
           <div ref={frameWrap}
             className={cn("overflow-hidden rounded-xl border bg-white shadow-2xl transition-all",
               kind === "slides" ? "aspect-video w-full max-w-5xl" : device === "mobile" ? "h-full max-h-[780px] w-[390px]" : "h-full w-full")}>
             {/* No allow-same-origin: generated code can't touch this app's storage or session. */}
-            <iframe key={`${version.messageId}-${reloadKey}`} title="Generated preview" srcDoc={version.html}
+            <iframe ref={frame} key={`${version.messageId}-${reloadKey}`} title="Generated preview" srcDoc={withErrorProbe(version.html)}
               sandbox="allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock" allow="fullscreen"
               className="size-full" />
           </div>

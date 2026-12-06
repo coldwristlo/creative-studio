@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 
 /** The AI's progress as separate steps, one per status line, newest last. */
 export function WorkLog({ text, streaming }: { text: string; streaming: boolean }) {
-  const steps = text.split("\n").map((s) => s.trim()).filter(Boolean);
+  const steps = readableSteps(text);
   const [open, setOpen] = useState<boolean | null>(null);
   const shown = open ?? streaming;
   const started = useRef(Date.now());
@@ -23,15 +23,15 @@ export function WorkLog({ text, streaming }: { text: string; streaming: boolean 
           : <span>{`Worked through ${steps.length} step${steps.length === 1 ? "" : "s"}${secs ? ` · ${secs}s` : ""}`}</span>}
       </button>
       {shown && (
-        <ol className="mt-2 ml-[7px] space-y-2 border-l border-border pl-4">
+        <ol className="mt-3 ml-[7px] space-y-3 border-l border-border pl-5">
           {steps.map((s, i) => {
             const active = streaming && i === steps.length - 1;
             return (
               <li key={i} className="relative grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
-                <span className="absolute -left-[23px] top-0.5 grid size-3.5 place-items-center rounded-full bg-card">
+                <span className="absolute -left-[27px] top-1 grid size-3.5 place-items-center rounded-full bg-card">
                   {active ? <Loader2 className="size-3.5 animate-spin text-primary" /> : <Check className="size-3 text-accent" />}
                 </span>
-                <span className={cn("col-span-2 leading-snug", active ? "text-foreground" : "text-muted-foreground")}>{s}</span>
+                <span className={cn("col-span-2 text-[15px] leading-relaxed", active ? "font-medium text-foreground" : "text-foreground/75")}>{s}</span>
               </li>
             );
           })}
@@ -39,6 +39,22 @@ export function WorkLog({ text, streaming }: { text: string; streaming: boolean 
       )}
     </div>
   );
+}
+
+/** One line per step: repeated progress counters collapse into their latest value, and exact repeats are dropped. */
+export function readableSteps(text: string): string[] {
+  const out: string[] = [];
+  for (const raw of text.split("\n")) {
+    const s = raw.trim();
+    if (!s || s === out[out.length - 1]) continue;
+    const progress = /^still (building|working)/i;
+    if (progress.test(s)) {
+      const at = out.findIndex((x) => progress.test(x));
+      if (at !== -1) out.splice(at, 1);
+    }
+    out.push(s);
+  }
+  return out;
 }
 
 /** The code the AI is writing (or wrote); click to watch it line by line. */

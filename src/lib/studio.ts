@@ -45,3 +45,19 @@ export function friendlyError(message: string | undefined | null): string {
   }
   return m || "Something went wrong. Please try again.";
 }
+
+/** Script put first in a preview so the page's own errors are reported to the app. */
+const PROBE = `<script>(function(){var send=function(m){try{parent.postMessage({vibedeckError:String(m).slice(0,400)},"*")}catch(e){}};
+window.addEventListener("error",function(e){send(e.message+(e.lineno?" (line "+e.lineno+")":""))},true);
+window.addEventListener("unhandledrejection",function(e){send("Unhandled promise: "+(e.reason&&e.reason.message||e.reason))});
+var ce=console.error;console.error=function(){send(Array.prototype.map.call(arguments,String).join(" "));return ce.apply(console,arguments)};})();<\/script>`;
+
+export function withErrorProbe(html: string): string {
+  const m = html.match(/<head[^>]*>/i);
+  if (m && m.index !== undefined) return html.slice(0, m.index + m[0].length) + PROBE + html.slice(m.index + m[0].length);
+  return PROBE + html;
+}
+
+export function fixPrompt(errors: string[]): string {
+  return `The current version has bugs. The browser reported these errors when it ran:\n${errors.map((e) => "- " + e).join("\n")}\nFix the cause of every error, then re-check the whole page (every control, game loop, restart, keyboard and touch input) so nothing else is broken. Keep everything else the same.`;
+}

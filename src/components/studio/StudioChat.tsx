@@ -22,6 +22,7 @@ export function StudioChat({
   onMessages,
   activeVersionId,
   onSelectVersion,
+  outbox,
   className,
 }: {
   mode: Mode;
@@ -32,6 +33,7 @@ export function StudioChat({
   onMessages?: (m: UIMessage[]) => void;
   activeVersionId?: string | null;
   onSelectVersion?: (id: string) => void;
+  outbox?: { id: number; text: string } | null;
   className?: string;
 }) {
   const storageKey = `vibedeck:${mode}`;
@@ -76,6 +78,13 @@ export function StudioChat({
     void sendMessage(files?.length ? { text: t, files } : { text: t });
     setInput("");
   };
+
+  const sentOutbox = useRef<number | null>(null);
+  useEffect(() => {
+    if (!outbox || busy || sentOutbox.current === outbox.id) return;
+    sentOutbox.current = outbox.id;
+    void sendMessage({ text: outbox.text });
+  }, [outbox, busy, sendMessage]);
 
   return (
     <div className={cn("flex min-h-0 flex-col", className)}>

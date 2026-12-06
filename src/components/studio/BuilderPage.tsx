@@ -1,6 +1,6 @@
 import type { UIMessage } from "ai";
-import { useCallback, useMemo, useState } from "react";
-import { buildVersions, extractHtml, messageText } from "@/lib/studio";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { buildVersions, extractHtml, fixPrompt, messageText } from "@/lib/studio";
 import { StudioChat } from "./StudioChat";
 import { PreviewPane } from "./PreviewPane";
 
@@ -13,13 +13,27 @@ export function BuilderPage(props: { kind: "website" | "slides"; title: string; 
   const active = versions.find((v) => v.messageId === picked) ?? latest;
   const last = messages[messages.length - 1];
   const building = !!last && last.role === "assistant" && extractHtml(messageText(last)).writing;
+  const [outbox, setOutbox] = useState<{ id: number; text: string } | null>(null);
+  const autoFixes = useRef(0);
+  const checked = useRef(new Set<string>());
+  const latestId = latest?.messageId;
+  const fix = useCallback((errors: string[]) => setOutbox({ id: Date.now(), text: fixPrompt(errors) }), []);
+  // A fresh build that throws errors gets sent back to be fixed automatically, at most twice in a row.
+  const onErrors = useCallback((id: string, errors: string[]) => {
+    if (checked.current.has(id) || id !== latestId) return;
+    checked.current.add(id);
+    if (!errors.length) { autoFixes.current = 0; return; }
+    if (autoFixes.current >= 2) return;
+    autoFixes.current += 1;
+    fix(errors);
+  }, [latestId, fix]);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
       <StudioChat mode={props.kind} title={props.title} intro={props.intro} suggestions={props.suggestions} placeholder={props.placeholder}
-        onMessages={onMessages} activeVersionId={active?.messageId ?? null} onSelectVersion={setPicked}
+        onMessages={onMessages} activeVersionId={active?.messageId ?? null} onSelectVersion={setPicked} outbox={outbox}
         className="h-[60vh] lg:h-auto lg:w-[440px] lg:shrink-0" />
-      <PreviewPane version={active} kind={props.kind} building={building} />
+      <PreviewPane version={active} kind={props.kind} building={building} onErrors={onErrors} onFix={fix} />
     </div>
   );
 }
