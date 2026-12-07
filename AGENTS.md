@@ -33,4 +33,4 @@ use the editor.
 - Builder edits send the latest built HTML inside the prompt and strip old HTML from history; why: the user's server truncates history entries to 4000 chars, which broke updates.
 - Greetings in builder tabs are answered locally without calling the server; why: the server built random sites from 'hi'.
 
-- Every request to the AI server is prefixed with the user's workflow from src/lib/ai/workflow.ts (core method + design rules for builds, answer style for chat); why: user supplied this workflow to make all tabs smarter.
+- Select compact AI Brain playbooks in src/lib/ai/workflow.ts: conversational requests get chat only; visual builds get core/design and slides get their own module; why: the upstream auto-router misclassifies chat when visual instructions leak in. This text-only interface must not claim a real multi-agent or executable verification pipeline.
