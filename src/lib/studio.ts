@@ -47,17 +47,26 @@ export function friendlyError(message: string | undefined | null): string {
 }
 
 /** Script put first in a preview so the page's own errors are reported to the app. */
-const PROBE = `<script>(function(){var send=function(m){try{parent.postMessage({vibedeckError:String(m).slice(0,400)},"*")}catch(e){}};
-window.addEventListener("error",function(e){send(e.message+(e.lineno?" (line "+e.lineno+")":""))},true);
+export function errorProbeScript(run: string): string {
+  return `(function(){var run=${JSON.stringify(run).replace(/</g, "\\u003c")},context="",seen=new Set();
+var describe=function(el){return el&&el.tagName?el.tagName.toLowerCase()+(el.id?"#"+el.id:"")+(el.getAttribute("aria-label")?" ("+el.getAttribute("aria-label")+")":""):""};
+var send=function(m){m=String(m).slice(0,700);if(!m||seen.has(m)||seen.size>=30)return;seen.add(m);try{parent.postMessage({vibedeckError:m+(context?" | After: "+context:""),vibedeckRun:run},"*")}catch(e){}};
+document.addEventListener("click",function(e){context="click "+describe(e.target.closest&&e.target.closest("button,a,input,[role=button]")||e.target)},true);
+document.addEventListener("keydown",function(e){context="key "+e.key},true);
+window.addEventListener("error",function(e){if(e.target&&e.target!==window){var el=e.target;send("Resource failed: "+describe(el)+" "+(el.getAttribute("src")||el.getAttribute("href")||""));return}send((e.message||"Script error")+(e.lineno?" (line "+e.lineno+(e.colno?", column "+e.colno:"")+")":""))},true);
 window.addEventListener("unhandledrejection",function(e){send("Unhandled promise: "+(e.reason&&e.reason.message||e.reason))});
-var ce=console.error;console.error=function(){send(Array.prototype.map.call(arguments,String).join(" "));return ce.apply(console,arguments)};})();<\/script>`;
+var ce=console.error;console.error=function(){send(Array.prototype.map.call(arguments,function(x){try{return typeof x==="object"?JSON.stringify(x):String(x)}catch(e){return String(x)}}).join(" "));return ce.apply(console,arguments)};
+var scan=function(){document.querySelectorAll("img[src]").forEach(function(el){if(el.complete&&el.naturalWidth===0)send("Resource failed: "+describe(el)+" "+el.getAttribute("src"))});document.querySelectorAll("a[href^='#']").forEach(function(el){var id=el.getAttribute("href").slice(1);if(id&&!document.getElementById(id)&&!document.getElementsByName(id).length)send("Missing link target: #"+id)})};
+window.addEventListener("load",scan);window.addEventListener("message",function(e){if(e.source===parent&&e.data&&e.data.vibedeckCheck===run)scan()});})();`;
+}
 
-export function withErrorProbe(html: string): string {
+export function withErrorProbe(html: string, run = "preview"): string {
+  const PROBE = `<script>${errorProbeScript(run)}<\/script>`;
   const m = html.match(/<head[^>]*>/i);
   if (m && m.index !== undefined) return html.slice(0, m.index + m[0].length) + PROBE + html.slice(m.index + m[0].length);
   return PROBE + html;
 }
 
 export function fixPrompt(errors: string[]): string {
-  return `The current version has bugs. The browser reported these errors when it ran:\n${errors.map((e) => "- " + e).join("\n")}\nFix the cause of every error, then re-check the whole page (every control, game loop, restart, keyboard and touch input) so nothing else is broken. Keep everything else the same.`;
+  return `Fix the current version using these observed browser diagnostics:\n${errors.map((e) => "- " + e).join("\n")}\nTrace the cause and interaction named in each diagnostic; fix all occurrences, not just the first. Preserve the topic, design and unrelated behavior. Review initialization, every control, async failures, asset references and missing link targets. For games trace start, scoring, collision, pause/resume, end state, restart resetting score/timers/entities, keyboard and touch. Return the full corrected HTML. These diagnostics are not complete gameplay tests: do not claim you ran a browser or verified behavior you only inspected in source.`;
 }

@@ -34,3 +34,5 @@ use the editor.
 - Greetings in builder tabs are answered locally without calling the server; why: the server built random sites from 'hi'.
 
 - Select compact AI Brain playbooks in src/lib/ai/workflow.ts: conversational requests get chat only; visual builds get core/design and slides get their own module; why: the upstream auto-router misclassifies chat when visual instructions leak in. This text-only interface must not claim a real multi-agent or executable verification pipeline.
+- Preview diagnostics run throughout each sandboxed frame session and are scoped to its version/reload token; why: late interaction failures and old-frame messages must not be mistaken for a clean or current build. Diagnostics do not prove gameplay correctness.
+- Render reported activity using AI Elements reasoning outside assistant content, with structured labels from src/lib/progress.ts; why: server status is readable progress, not proof of successful tests or access to private model reasoning.

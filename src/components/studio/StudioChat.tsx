@@ -111,12 +111,13 @@ export function StudioChat({
               const isLast = i === messages.length - 1;
               return (
                 <Message key={m.id} from={m.role}>
-                  <MessageContent className={m.role === "user" ? "bg-primary! text-primary-foreground!" : "rounded-2xl border border-border/70 bg-card px-4 py-3"}>
+                  {m.role === "assistant" && m.parts.map((p, j) => p.type === "reasoning" && p.text.trim() ? (
+                    <WorkLog key={j} text={p.text} streaming={isLast && status === "streaming" && p.state === "streaming"} />
+                  ) : null)}
+                  <MessageContent className={m.role === "user" ? "bg-primary! text-primary-foreground!" : "w-full py-2"}>
                     {m.parts.map((p, j) => {
                       if (p.type === "reasoning" && p.text.trim()) {
-                        return (
-                          <WorkLog key={j} text={p.text} streaming={isLast && status === "streaming" && j === m.parts.length - 1} />
-                        );
+                        return null;
                       }
                       if (p.type === "file" && p.mediaType.startsWith("image/")) {
                         return <img key={j} src={p.url} alt={p.filename ?? "Attached image"} className="max-h-48 rounded-lg" />;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Download, ExternalLink, Maximize2, Monitor, MonitorPlay, Presentation, Smartphone, RotateCw, Bug, Wrench } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { withErrorProbe, type BuildVersion } from "@/lib/studio";
+import { Button } from "@/components/ui/button";
 
 export function PreviewPane({ version, kind, building, onErrors, onFix }: {
   version: BuildVersion | null; kind: "website" | "slides"; building: boolean;
@@ -9,25 +10,29 @@ export function PreviewPane({ version, kind, building, onErrors, onFix }: {
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [errors, setErrors] = useState<string[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
   const id = version?.messageId;
+  const run = `${id ?? "empty"}-${reloadKey}`;
   useEffect(() => {
     setErrors([]);
     if (!id) return;
     const seen: string[] = [];
+    let report: ReturnType<typeof setTimeout> | undefined;
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow) return;
-      const m = (e.data as { vibedeckError?: unknown } | null)?.vibedeckError;
-      if (typeof m !== "string" || seen.includes(m) || seen.length >= 10) return;
+      const data = e.data as { vibedeckError?: unknown; vibedeckRun?: unknown } | null;
+      if (data?.vibedeckRun !== run) return;
+      const m = data.vibedeckError;
+      if (typeof m !== "string" || !m.trim() || seen.includes(m) || seen.length >= 30) return;
       seen.push(m);
       setErrors([...seen]);
+      clearTimeout(report);
+      report = setTimeout(() => onErrors?.(id, [...seen]), 1200);
     };
     window.addEventListener("message", onMsg);
-    // Errors from the first few seconds of running count as this version's bug report.
-    const t = setTimeout(() => onErrors?.(id, [...seen]), 4000);
-    return () => { window.removeEventListener("message", onMsg); clearTimeout(t); };
-  }, [id, onErrors]);
+    return () => { window.removeEventListener("message", onMsg); clearTimeout(report); };
+  }, [id, run, onErrors]);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
-  const [reloadKey, setReloadKey] = useState(0);
   const frameWrap = useRef<HTMLDivElement>(null);
 
   const openTab = () => {
@@ -56,6 +61,7 @@ export function PreviewPane({ version, kind, building, onErrors, onFix }: {
           {version && <span className="ml-2 text-muted-foreground">Version {version.number}</span>}
         </div>
         <div className="flex shrink-0 items-center gap-1">
+          <Button variant="ghost" size="icon" className={btn} disabled={!version} onClick={() => frame.current?.contentWindow?.postMessage({ vibedeckCheck: run }, "*")} aria-label="Check preview again" title="Check preview again"><Bug className="size-4" /></Button>
           {kind === "website" && (
             <>
               <button className={cn(btn, device === "desktop" && "text-foreground bg-secondary")} onClick={() => setDevice("desktop")} aria-label="Desktop view"><Monitor className="size-4" /></button>
@@ -73,13 +79,13 @@ export function PreviewPane({ version, kind, building, onErrors, onFix }: {
           <Bug className="mt-0.5 size-4 shrink-0 text-destructive" />
           <div className="min-w-0 flex-1">
             <p className="font-medium">Bug checker found {errors.length} error{errors.length === 1 ? "" : "s"} in this version</p>
-            <p className="truncate text-xs text-muted-foreground">{errors[0]}</p>
+            <details className="mt-1 text-xs text-muted-foreground"><summary className="cursor-pointer">View issues</summary><ul className="mt-2 space-y-2">{errors.map((error) => <li className="break-words" key={error}>{error}</li>)}</ul></details>
           </div>
           {onFix && (
-            <button type="button" disabled={building} onClick={() => onFix(errors)}
+            <Button variant="outline" size="sm" type="button" disabled={building} onClick={() => onFix(errors)}
               className="inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs font-medium hover:bg-secondary disabled:opacity-40">
               <Wrench className="size-3.5" /> Fix bugs
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -89,7 +95,7 @@ export function PreviewPane({ version, kind, building, onErrors, onFix }: {
             className={cn("overflow-hidden rounded-xl border bg-white shadow-2xl transition-all",
               kind === "slides" ? "aspect-video w-full max-w-5xl" : device === "mobile" ? "h-full max-h-[780px] w-[390px]" : "h-full w-full")}>
             {/* No allow-same-origin: generated code can't touch this app's storage or session. */}
-            <iframe ref={frame} key={`${version.messageId}-${reloadKey}`} title="Generated preview" srcDoc={withErrorProbe(version.html)}
+            <iframe ref={frame} key={run} title="Generated preview" srcDoc={withErrorProbe(version.html, run)}
               sandbox="allow-scripts allow-forms allow-modals allow-popups allow-pointer-lock" allow="fullscreen"
               className="size-full" />
           </div>

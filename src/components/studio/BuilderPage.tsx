@@ -20,9 +20,9 @@ export function BuilderPage(props: { kind: "website" | "slides"; title: string; 
   const fix = useCallback((errors: string[]) => setOutbox({ id: Date.now(), text: fixPrompt(errors) }), []);
   // A fresh build that throws errors gets sent back to be fixed automatically, at most twice in a row.
   const onErrors = useCallback((id: string, errors: string[]) => {
-    if (checked.current.has(id) || id !== latestId) return;
-    checked.current.add(id);
-    if (!errors.length) { autoFixes.current = 0; return; }
+    const reportKey = `${id}:${errors.join("\n")}`;
+    if (!errors.length || checked.current.has(reportKey) || id !== latestId) return;
+    checked.current.add(reportKey);
     if (autoFixes.current >= 2) return;
     autoFixes.current += 1;
     fix(errors);
