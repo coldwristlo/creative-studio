@@ -58,3 +58,25 @@ describe("builder questions", () => {
     expect(isTalk("can you add a contact form?")).toBe(false);
   });
 });
+
+describe("transient server recovery", () => {
+  it("retries one failed connection before the stream opens", async () => {
+    const success = new Response(`data: ${JSON.stringify({ type: "token", content: "Hello" })}\n\ndata: ${JSON.stringify({ type: "done" })}\n\n`);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("Unavailable", { status: 503 }))
+      .mockResolvedValueOnce(success);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await handleChat(new Request("http://localhost/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        mode: "chat",
+        messages: [{ id: "user-1", role: "user", parts: [{ type: "text", text: "Hello" }] }],
+      }),
+    }));
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(await response.text()).toContain('"type":"text-end"');
+  }, 5_000);
+});

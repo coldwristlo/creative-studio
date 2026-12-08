@@ -1,6 +1,7 @@
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, type UIMessage } from "ai";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { Eye, Trash2, Zap, Brain, ImagePlus, X } from "lucide-react";
 import { Conversation, ConversationContent, ConversationEmptyState, ConversationScrollButton } from "@/components/ai-elements/conversation";
 import { Message, MessageContent, MessageResponse } from "@/components/ai-elements/message";
@@ -8,6 +9,7 @@ import { PromptInput, PromptInputButton, PromptInputFooter, usePromptInputAttach
 import { WorkLog, CodeStep, partialCode } from "./WorkLog";
 import { Shimmer } from "@/components/ai-elements/shimmer";
 import { extractHtml } from "@/lib/studio";
+import { buildDestination, queueBuildHandoff } from "@/lib/build-handoff";
 import { Logo } from "./Logo";
 import { cn } from "@/lib/utils";
 
@@ -59,7 +61,8 @@ export function StudioChat({
     () => new DefaultChatTransport({ api: "/api/chat", body: () => ({ mode, depth: depthRef.current }) }),
     [mode],
   );
-  const { messages, sendMessage, status, stop, setMessages, error } = useChat({ id: mode, transport, messages: initial });
+  const { messages, sendMessage, regenerate, status, stop, setMessages, error } = useChat({ id: mode, transport, messages: initial });
+  const navigate = useNavigate();
 
   useEffect(() => {
     setHydrated(true);
@@ -75,6 +78,15 @@ export function StudioChat({
   const send = (text: string, files?: PromptInputMessage["files"]) => {
     const t = text.trim();
     if ((!t && !files?.length) || busy) return;
+    if (mode === "chat" && !files?.length) {
+      const destination = buildDestination(t);
+      if (destination) {
+        queueBuildHandoff(destination, t);
+        setInput("");
+        void navigate({ to: destination === "slides" ? "/slides" : "/website" });
+        return;
+      }
+    }
     void sendMessage(files?.length ? { text: t, files } : { text: t });
     setInput("");
   };
@@ -112,7 +124,7 @@ export function StudioChat({
               return (
                 <Message key={m.id} from={m.role}>
                   {m.role === "assistant" && m.parts.map((p, j) => p.type === "reasoning" && p.text.trim() ? (
-                    <WorkLog key={j} text={p.text} streaming={isLast && status === "streaming" && p.state === "streaming"} />
+                    <WorkLog key={j} text={p.text} streaming={isLast && status === "streaming"} />
                   ) : null)}
                   <MessageContent className={m.role === "user" ? "bg-primary! text-primary-foreground!" : "w-full py-2"}>
                     {m.parts.map((p, j) => {
@@ -148,8 +160,12 @@ export function StudioChat({
             <div className="text-sm"><Shimmer>Thinking…</Shimmer></div>
           )}
           {error && (
-            <div role="alert" className="rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
-              {error.message || "Something went wrong. Please try again."}
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/50 bg-destructive/10 px-3 py-2 text-sm">
+              <p className="min-w-0 flex-1">{error.message || "Something went wrong. Please try again."}</p>
+              <button type="button" onClick={() => void regenerate()} disabled={busy}
+                className="shrink-0 rounded-md border border-destructive/50 px-3 py-1.5 text-xs font-semibold hover:bg-destructive/10 disabled:opacity-50">
+                Try again
+              </button>
             </div>
           )}
         </ConversationContent>

@@ -120,16 +120,30 @@ export async function handleChat(request: Request): Promise<Response> {
     .filter((m) => (m.role === "user" || m.role === "assistant") && m.content);
   const prompt = withWorkflow(mode, !asChat, basePrompt).slice(0, PROMPT_LIMIT);
 
-  const openUpstream = (resume?: { partial: string; plan: string }) =>
-    fetch(`${API_BASE.replace(/\/$/, "")}/api/agent/stream`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
-      body: JSON.stringify({
-        prompt, outputType, history, humanMode: asChat,
-        ...(resume ? { resumeFrom: resume.partial, plan: resume.plan } : {}),
-      }),
-      signal: request.signal,
-    }).catch(() => null);
+  const openUpstream = async (resume?: { partial: string; plan: string }) => {
+    const payload = JSON.stringify({
+      prompt, outputType, history, humanMode: asChat,
+      ...(resume ? { resumeFrom: resume.partial, plan: resume.plan } : {}),
+    });
+    // Retry only a new request before its SSE stream opens; continuation requests are never replayed.
+    const attempts = resume ? 1 : 2;
+    for (let attempt = 0; attempt < attempts; attempt++) {
+      let response: Response | null = null;
+      try {
+        response = await fetch(`${API_BASE.replace(/\/$/, "")}/api/agent/stream`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+          body: payload,
+          signal: request.signal,
+        });
+      } catch { /* a dropped initial connection gets one retry below */ }
+      const transient = !response || [502, 503, 504].includes(response.status);
+      if (!transient || attempt === attempts - 1 || request.signal.aborted) return response;
+      if (response?.body) await response.body.cancel().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    return null;
+  };
   const upstream = await openUpstream();
   if (!upstream || !upstream.ok || !upstream.body) return jsonError(502, "Your AI server didn't respond. Please try again.");
   let reader = upstream.body.getReader();

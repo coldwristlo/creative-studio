@@ -32,6 +32,7 @@ use the editor.
 - AI for all tabs is proxied server-side from /api/chat to the user's own API server (/api/agent/stream, STUDIO_API_URL overrides the default); why: user chose their server over Lovable AI.
 - Builder edits send the latest built HTML inside the prompt and strip old HTML from history; why: the user's server truncates history entries to 4000 chars, which broke updates.
 - Greetings in builder tabs are answered locally without calling the server; why: the server built random sites from 'hi'.
+- Route explicit Chat build requests through a one-time sessionStorage handoff to BuilderPage; why: deliverables should open in the correct builder without duplicate submissions.
 
 - Select compact AI Brain playbooks in src/lib/ai/workflow.ts: conversational requests get chat only; visual builds get core/design and slides get their own module; why: the upstream auto-router misclassifies chat when visual instructions leak in. This text-only interface must not claim a real multi-agent or executable verification pipeline.
 - Preview diagnostics run throughout each sandboxed frame session and are scoped to its version/reload token; why: late interaction failures and old-frame messages must not be mistaken for a clean or current build. Diagnostics do not prove gameplay correctness.

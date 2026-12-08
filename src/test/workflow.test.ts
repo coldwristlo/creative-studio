@@ -23,6 +23,12 @@ describe("AI Brain playbook selection", () => {
     expect(workflowSections("slides", true)).toEqual(["core", "design", "slides"]);
   });
 
+  it("allows a few relevant additions on visual builds, but not in chat", () => {
+    expect(withWorkflow("website", true, "Make a bakery site")).toContain("4-5 small useful touches");
+    expect(withWorkflow("slides", true, "Make a volcano deck")).toContain("exact topic");
+    expect(withWorkflow("chat", false, "Hello")).not.toContain("4-5 small useful touches");
+  });
+
   it("fits the reserved 6000-character workflow budget for edits", () => {
     for (const mode of ["chat", "website", "slides"] as const) {
       expect(withWorkflow(mode, true, "").length).toBeLessThan(6000);

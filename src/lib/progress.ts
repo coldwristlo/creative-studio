@@ -19,11 +19,12 @@ export function progressStep(detail: string) {
     : /build|writ|code|generat|part \d/i.test(detail) ? "Build"
     : /answer|respond/i.test(detail) ? "Answer"
     : /understand|analy|read|explor/i.test(detail) ? "Understand" : "Progress";
-  const update = issue ? "The AI reported a problem. See the details below."
-    : label === "Plan" ? "The AI is preparing the approach for your request."
-    : label === "Build" ? "The AI is working on your requested version."
-    : label === "Review" ? "The AI is reviewing its work."
-    : label === "Answer" ? "The AI is preparing your answer."
-    : "Your AI is working. I’ll show the updates it sends.";
+  // These are readable summaries of reported server activity, not invented private reasoning.
+  const update = issue ? `I hit a problem while working on it: ${detail}`
+    : label === "Plan" ? `I’m planning the structure before writing anything. ${detail}`
+    : label === "Build" ? `I’m building the requested version now and keeping every part on your topic. ${detail}`
+    : label === "Review" ? `I’m checking the work for missing pieces and obvious problems. ${detail}`
+    : label === "Answer" ? `I’m putting your answer together. ${detail}`
+    : `I’m working on it. Here’s the latest update: ${detail}`;
   return { label, detail, issue, update };
 }

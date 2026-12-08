@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { buildVersions, extractHtml, fixPrompt, messageText } from "@/lib/studio";
+import { consumeBuildHandoff } from "@/lib/build-handoff";
 import { StudioChat } from "./StudioChat";
 import { PreviewPane } from "./PreviewPane";
 
@@ -18,6 +19,12 @@ export function BuilderPage(props: { kind: "website" | "slides"; title: string; 
   const checked = useRef(new Set<string>());
   const latestId = latest?.messageId;
   const fix = useCallback((errors: string[]) => setOutbox({ id: Date.now(), text: fixPrompt(errors) }), []);
+
+  // A build requested in Chat arrives here as a one-time message and starts in the correct tab.
+  useEffect(() => {
+    const text = consumeBuildHandoff(props.kind);
+    if (text) setOutbox({ id: Date.now(), text });
+  }, [props.kind]);
   // A fresh build that throws errors gets sent back to be fixed automatically, at most twice in a row.
   const onErrors = useCallback((id: string, errors: string[]) => {
     const reportKey = `${id}:${errors.join("\n")}`;

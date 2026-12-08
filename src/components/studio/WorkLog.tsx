@@ -17,8 +17,13 @@ export function WorkLog({ text, streaming }: { text: string; streaming: boolean 
   const current = progressStep(steps[steps.length - 1] ?? "Working");
   return (
     <Reasoning isStreaming={streaming} open={shown} onOpenChange={setOpen} className="mb-2 w-full min-w-0 text-sm">
-      {streaming && <p role="status" className="mb-3 text-base leading-7 text-foreground">{current.update}</p>}
-      <ReasoningTrigger className="min-h-10 text-left font-medium text-foreground">
+      {streaming && (
+        <div role="status" className="mb-4 max-w-2xl border-l-2 border-primary/60 pl-4">
+          <p className="mb-1 text-xs font-medium text-muted-foreground">VibeDeck · working with you</p>
+          <p className="text-base leading-7 text-foreground">{current.update}</p>
+        </div>
+      )}
+      <ReasoningTrigger className="min-h-11 rounded-lg px-1 text-left font-medium text-foreground hover:bg-secondary/60">
         <ChevronRight className={cn("size-4 shrink-0 transition-transform motion-reduce:transition-none", shown && "rotate-90")} />
         <span className="min-w-0 flex-1">{streaming ? `${current.label} · In progress` : "Activity"}</span>
         <span className="shrink-0 text-xs font-normal text-muted-foreground">{steps.length} updates</span>
